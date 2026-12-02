@@ -109,18 +109,30 @@ class Vault:
 
     # --- lessons ---
 
-    def lessons(self, include_superseded: bool = False) -> list[Lesson]:
-        out: list[Lesson] = []
+    def _scan_learnings(self, include_superseded: bool = False) -> tuple[list[Lesson], list[Path]]:
+        """Read Learnings/*.md once, returning (lessons, broken_paths)."""
+        lessons: list[Lesson] = []
+        broken: list[Path] = []
         if not self.learnings_dir.is_dir():
-            return out
+            return lessons, broken
         for p in sorted(self.learnings_dir.glob("*.md")):
-            lesson = self.load_lesson(p)
+            document = self._read_document(p)
+            if document is None:
+                broken.append(p)
+                continue
+            lesson = self._lesson_from_document(p, document)
             if lesson is None:
+                if document.text.lstrip("\ufeff").startswith("---"):
+                    broken.append(p)
                 continue
             if lesson.superseded_by and not include_superseded:
                 continue
-            out.append(lesson)
-        return out
+            lessons.append(lesson)
+        return lessons, broken
+
+    def lessons(self, include_superseded: bool = False) -> list[Lesson]:
+        lessons, _ = self._scan_learnings(include_superseded=include_superseded)
+        return lessons
 
     def load_lesson(self, path: Path) -> Lesson | None:
         document = self._read_document(path)
@@ -164,20 +176,8 @@ class Vault:
         """Learnings/*.md files that carry a frontmatter block but do not parse
         into a lesson — likely hand-mangled metadata. Plain notes without
         frontmatter are not lessons and are not reported."""
-        out: list[Path] = []
-        if not self.learnings_dir.is_dir():
-            return out
-        for p in sorted(self.learnings_dir.glob("*.md")):
-            document = self._read_document(p)
-            if document is None:
-                out.append(p)
-                continue
-            if (
-                document.text.lstrip("\ufeff").startswith("---")
-                and self._lesson_from_document(p, document) is None
-            ):
-                out.append(p)
-        return out
+        _, broken = self._scan_learnings(include_superseded=True)
+        return broken
 
     def get(self, lesson_id: str) -> Lesson | None:
         p = self._lesson_path(lesson_id)
@@ -324,12 +324,14 @@ class Vault:
         missing: list[str] = []
         with self.locked():
             prepared: list[tuple[Lesson, str]] = []
-            for lesson_id in dict.fromkeys(lesson_ids):
-                lesson = self.get(lesson_id)
-                if lesson is None:
-                    missing.append(lesson_id)
-                    continue
-                prepared.append(self._prepare_metadata_update(lesson_id, {"last_verified_at": today}))
+            for lesson_id in self._unique_lesson_ids(lesson_ids):
+                try:
+                    prepared.append(self._prepare_metadata_update(lesson_id, {"last_verified_at": today}))
+                except ValueError as e:
+                    if str(e).startswith("Lesson not found:"):
+                        missing.append(lesson_id)
+                        continue
+                    raise
             for lesson, text in prepared:
                 atomic_write(lesson.path, text, newline="")
                 self._append_log_locked("verify", lesson.lesson_id, lesson.tags)
@@ -359,11 +361,14 @@ class Vault:
         for l in sorted(lessons, key=lambda x: x.lesson_id):
             summary = oneline(l.source_summary, 120).replace("|", "/")
             if l.superseded_by:
-                summary = f"{summary} (→ {l.superseded_by})"
+                target = " ".join(l.superseded_by.split()).replace("|", "/")
+                summary = f"{summary} (→ {target})"
             tags = ", ".join(l.tags).replace("|", "/") or "-"
+            case_id = " ".join(l.case_id.split()).replace("|", "/")
+            verified_at = " ".join(l.last_verified_at.split()).replace("|", "/")
             lines.append(
-                f"| {l.lesson_id} | {summary} | {tags} | {l.case_id} "
-                f"| {l.last_verified_at} |"
+                f"| {l.lesson_id} | {summary} | {tags} | {case_id} "
+                f"| {verified_at} |"
             )
         self.index_md.parent.mkdir(parents=True, exist_ok=True)
         atomic_write(self.index_md, "\n".join(lines) + "\n")

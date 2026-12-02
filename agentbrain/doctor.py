@@ -63,12 +63,11 @@ def doctor(vault: Vault | None = None) -> str:
 
     lines.append(f"vault: {vault.root}")
 
-    lessons = vault.lessons(include_superseded=True)
+    lessons, broken = vault._scan_learnings(include_superseded=True)
     active = [l for l in lessons if not l.superseded_by]
     superseded = len(lessons) - len(active)
     lines.append(f"lessons: {len(active)} active" + (f" · {superseded} superseded" if superseded else ""))
 
-    broken = vault.broken_lessons()
     if broken:
         names = ", ".join(p.name for p in broken[:3])
         problems.append(

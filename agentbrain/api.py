@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import datetime as dt
+import math
 import re
 from collections import Counter
 from pathlib import Path, PureWindowsPath
@@ -88,13 +89,19 @@ def _query_gist(content: str, query: str) -> str:
     best, best_score = oneline(text, _SUMMARY_CHARS), 0
     for sentence in re.split(r"(?<=[。！？!?；;])\s*|(?<=\.)\s+|\n+", content):
         sentence = " ".join(sentence.split())
+        if not sentence:
+            continue
         for start in range(0, len(sentence), width // 2):
+            if start > 0 and len(sentence) - start < width:
+                start = max(0, len(sentence) - width)
             part = sentence[start:start + width]
             matches = terms.intersection(tokenize(part))
             matches.update(t for t in terms if len(t) == 1 and ord(t) > 127 and t in part)
             if len(matches) > best_score:
                 best_score = len(matches)
                 best = ("…" if start else "") + part + ("…" if start + width < len(sentence) else "")
+            if start + width >= len(sentence):
+                break
     return best
 
 
@@ -298,7 +305,7 @@ def memory_ingest(
 
     tags, dropped_tags = _normalize_tags(tags)
     case_id = _clean_case_id(case_id)
-    confidence = min(1.0, max(0.0, confidence))
+    confidence = min(1.0, max(0.0, confidence if math.isfinite(confidence) else 0.8))
     summary = (
         oneline(source_summary, 60)
         if (source_summary or "").strip()
@@ -313,13 +320,15 @@ def memory_ingest(
             tags=tags,
             confidence=confidence,
         )
+        all_lessons = v.lessons(include_superseded=True)
         summary_tokens = set(tokenize(lesson_obj.source_summary))
         similar = [
             l.lesson_id
-            for l in v.lessons()
-            if _jaccard(summary_tokens, set(tokenize(l.source_summary))) >= 0.6
+            for l in all_lessons
+            if not l.superseded_by and _jaccard(summary_tokens, set(tokenize(l.source_summary))) >= 0.6
         ]
-        v._save_locked(lesson_obj, action="ingest")
+        v._save_locked(lesson_obj, action="ingest", rebuild=False)
+        v._rebuild_index_locked([*all_lessons, lesson_obj])
         v._snapshot_locked(f"ingest: {lesson_obj.lesson_id}")
     out = (
         f"Saved {lesson_obj.lesson_id} → {v.relpath(lesson_obj.path)}\n"
@@ -478,6 +487,8 @@ def memory_distill(
     except VaultNotInitialized as e:
         return str(e)
 
+    window_days = max(1, window_days)
+    min_repeat = max(1, min_repeat)
     today = dt.date.today()
     cutoff = (today - dt.timedelta(days=window_days)).isoformat()
     entries = [

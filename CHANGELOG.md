@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.7.2 — 2026-12-02
+
+- Deduplicate lesson IDs in `verify` using host path semantics without redundant file reads, and sanitize `case_id`, `last_verified_at`, and `superseded_by` when rebuilding `Index.md`.
+- Preserve full-width trailing context in query excerpts near the end of long sentences, default non-finite `confidence` values safely on ingest, and clamp non-positive `distill` window/repeat bounds.
+- Eliminate duplicate `Learnings/` scans during `ingest` and `doctor`, precompute BM25 document norms, and expand the bounded tokenization cache to reduce thrashing on larger vaults.
+
 ## 0.7.1 — 2026-11-15
 
 - Preserve Markdown code indentation and trailing spaces through ingest and full reads, and normalize response line endings for Windows clients.
