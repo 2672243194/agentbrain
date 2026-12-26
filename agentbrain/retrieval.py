@@ -22,7 +22,7 @@ def _tokenize_uncached(text: str) -> list[str]:
     for word in _WORD.findall(text or ""):
         normalized = word.lower()
         tokens.append(normalized)
-        if "_" in word or not word.islower():
+        if "_" in word or (not word.islower() and any(c.isupper() for c in word)):
             parts = [part.lower() for part in _IDENTIFIER_BOUNDARY.split(word) if part]
             if parts != [normalized]:
                 tokens.extend(parts)

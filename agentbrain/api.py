@@ -144,7 +144,8 @@ def memory_query(
     lessons = v.lessons()
     tag_name = (tag or "").strip().lstrip("#")
     if tag_name:
-        lessons = [l for l in lessons if tag_name in l.tags]
+        tag_lower = tag_name.lower()
+        lessons = [l for l in lessons if any(t.lower() == tag_lower for t in l.tags)]
     ranked = search_lessons(lessons, query)
     hits = ranked[: max(1, min(_TOP_K_MAX, top_k))]
     if not hits:
@@ -176,9 +177,11 @@ def memory_query(
 
     lines = [f"{len(hits)} lesson(s) matched (mode=index): use memory_read for relevant ids not read this session.", ""]
     for rank, (l, _score) in enumerate(hits, 1):
+        meta = f"conf {l.confidence} · used {l.use_count}"
+        if l.last_verified_at:
+            meta += f" · {l.last_verified_at}"
         lines.append(
-            f"{rank}. [{l.lesson_id}] {oneline(l.source_summary, _SUMMARY_CHARS)} "
-            f"(conf {l.confidence} · used {l.use_count} · {l.last_verified_at})"
+            f"{rank}. [{l.lesson_id}] {oneline(l.source_summary, _SUMMARY_CHARS)} ({meta})"
         )
         lines.append(
             f"   tags: {', '.join(l.tags) or '-'} · path: {v.relpath(l.path)}"
@@ -368,18 +371,19 @@ def memory_lint(scope: str = "all", vault: Vault | None = None) -> str:
     all_lessons = v.lessons(include_superseded=True)
     lessons = all_lessons
     if scope.startswith("tag:"):
-        target = scope[4:].strip()
-        lessons = [l for l in all_lessons if target in l.tags]
+        target = scope[4:].strip().lower()
+        lessons = [l for l in all_lessons if any(t.lower() == target for t in l.tags)]
     if not lessons:
         return "No lessons in scope."
 
+    today = dt.date.today()
     findings: list[str] = []
     proposals: list[str] = []
     all_ids = {l.lesson_id for l in all_lessons}  # DANGLING must look beyond scope
     active = [l for l in lessons if not l.superseded_by]
     expired_ids = {
         lesson.lesson_id for lesson in active
-        if (expiry := _days_since(lesson.valid_until)) is not None and expiry >= 0
+        if (expiry := _days_since(lesson.valid_until, today)) is not None and expiry >= 0
     }
 
     pre = [
@@ -416,13 +420,13 @@ def memory_lint(scope: str = "all", vault: Vault | None = None) -> str:
 
     for l in lessons:
         retired = bool(l.superseded_by)
-        d = _days_since(l.last_verified_at or l.created_at)
+        d = _days_since(l.last_verified_at or l.created_at, today)
         if d is not None and d > 90 and not retired:
             findings.append(
                 f"STALE {l.lesson_id} (last verified {d} days ago) — "
                 f"remedy: agentbrain verify {l.lesson_id}"
             )
-        exp = _days_since(l.valid_until)
+        exp = _days_since(l.valid_until, today)
         if l.valid_until and exp is not None and exp >= 0 and not retired:
             findings.append(
                 f"EXPIRED {l.lesson_id} (valid_until {l.valid_until}) — "

@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.7.3 — 2026-12-26
+
+- Match tag filters case-insensitively in `memory_query` and `memory_lint`.
+- Omit the trailing separator in `memory_query` index entries when `last_verified_at` is empty.
+- Reuse a single `date.today()` lookup across `memory_lint` checks and skip identifier splitting for pure-digit tokens.
+- Fix the cross-platform case-sensitivity assertion in `tests/test_maintenance.py` so Linux CI passes cleanly.
+
 ## 0.7.2 — 2026-12-02
 
 - Deduplicate lesson IDs in `verify` using host path semantics without redundant file reads, and sanitize `case_id`, `last_verified_at`, and `superseded_by` when rebuilding `Index.md`.

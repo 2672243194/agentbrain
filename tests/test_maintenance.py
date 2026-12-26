@@ -1,11 +1,10 @@
 from __future__ import annotations
 
-import os
 from pathlib import Path
 
 import pytest
 
-from agentbrain import api, scaffold
+from agentbrain import api, rules, scaffold
 from agentbrain.doctor import doctor
 from agentbrain.frontmatter import dump
 from agentbrain.vault import Vault
@@ -21,13 +20,13 @@ def vault(tmp_path: Path) -> Vault:
 def test_verify_deduplicates_case_aliases_and_missing(vault: Vault):
     api.memory_ingest(case_id="CaseA", lesson="verify deduplication check", tags=["ops"], vault=vault)
     verified, missing = vault.verify(["CaseA-lesson-01", "casea-lesson-01", "no-such-lesson"])
-    if os.path.normcase("CaseA") == os.path.normcase("casea"):
-        assert verified == ["CaseA-lesson-01"]
-        verify_logs = [e for e in vault.log_entries() if e["action"] == "verify"]
-        assert len(verify_logs) == 1
+    assert verified == ["CaseA-lesson-01"]
+    verify_logs = [e for e in vault.log_entries() if e["action"] == "verify"]
+    assert len(verify_logs) == 1
+    if (vault.learnings_dir / "casea-lesson-01.md").exists():
+        assert missing == ["no-such-lesson"]
     else:
-        assert "CaseA-lesson-01" in verified
-    assert missing == ["no-such-lesson"]
+        assert missing == ["casea-lesson-01", "no-such-lesson"]
 
 
 def test_index_sanitizes_pipe_and_newline_in_metadata(vault: Vault):
@@ -111,3 +110,30 @@ def test_doctor_reports_active_and_broken_lessons(vault: Vault):
     report = doctor(vault)
     assert "broken file(s) — broken.md" in report
     assert "issue(s) found:" in report
+
+
+def test_query_and_lint_tag_filter_case_insensitive(vault: Vault):
+    api.memory_ingest(case_id="pycase", lesson="python mcp guide", tags=["Python", "MCP"], vault=vault)
+    out = api.memory_query("python", tag="python", vault=vault)
+    assert "pycase-lesson-01" in out
+    lint_out = api.memory_lint(scope="tag:mcp", vault=vault)
+    assert "No lessons in scope." not in lint_out
+
+
+def test_query_index_omits_empty_verified_date_separator(vault: Vault):
+    p = vault.learnings_dir / "nodate-lesson-01.md"
+    p.write_text(
+        dump({"case_id": "nodate", "source_summary": "nodate check", "tags": ["t"]}, "nodate check"),
+        encoding="utf-8",
+    )
+    out = api.memory_query("nodate", vault=vault)
+    assert "(conf 0.8 · used 0)" in out
+    assert " · )" not in out
+
+
+def test_rules_upgrade_preserves_surrounding_headings(tmp_path: Path):
+    target = tmp_path / "CLAUDE.md"
+    target.write_text("# Header\n\n" + rules.LEGACY_BLOCKS[0] + "\n## Next\n\ncontent\n", encoding="utf-8")
+    assert "Updated outdated" in rules.write("claude", tmp_path)
+    text = target.read_text(encoding="utf-8")
+    assert text == "# Header\n\n" + rules.RULE_BLOCK + "## Next\n\ncontent\n"
